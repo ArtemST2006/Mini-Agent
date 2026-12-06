@@ -1,31 +1,86 @@
 # Mini-Agent
 
-Персональный ИИ-ассистент для лабораторной № 1. Для ядра доступен локальный CLI
-с собственным циклом, нативными инструментами и подключением к LLM-шлюзу и MCP.
-В CLI история хранится в памяти на время процесса. Общий harness для Telegram
-и постоянного хранения подключается отдельно.
+Персональный ИИ-ассистент для лабораторной № 1. CLI и Telegram используют общее
+ядро, очередь и историю. Очередь, сессии, долговременная память и локальный учёт
+вызовов хранятся в `data/mini-agent.sqlite3`.
 
-## Запуск ядра
+## Запуск
 
-Нужен Python 3.11 или новее. Из корня репозитория в активном виртуальном окружении:
+Нужны Python 3.11+ и Docker с Compose. Установите приложение из корня проекта
+в активное виртуальное окружение и проверьте интерфейс:
 
 ```bash
 python -m pip install -e .
 mini-agent --help
-mini-agent --config config/example.toml ask "Покажи дерево рабочей папки"
-mini-agent --config config/example.toml chat
 ```
 
-Для `ask` и `chat` нужен запущенный OpenAI-совместимый шлюз, например LiteLLM Proxy,
-с моделью, которая поддерживает tool calling. По умолчанию CLI ждёт шлюз на
-`http://127.0.0.1:4000/v1` с моделью `assistant`. Адрес и имя модели можно указать
-в TOML или в переменных `MINI_AGENT_GATEWAY_URL` и `MINI_AGENT_MODEL`. Ключ прокси
-передаётся через `MINI_AGENT_GATEWAY_KEY`. CLI читает окружение процесса.
+Скопируйте `.env.example` в `.env`. Впишите в `PROVIDER_API_KEY` ключ
+OpenAI-совместимого сервиса моделей. По умолчанию выбран Cloud.ru Foundation Models.
+Алиас `assistant` ведёт к `GigaChat/GigaChat-4-37B-A3`, а `assistant-embedding`
+к `BAAI/bge-m3`. Для другого совместимого сервиса укажите его `PROVIDER_API_BASE`
+и модель в формате LiteLLM `openai/<идентификатор провайдера>`.
+[API Cloud.ru](https://cloud.ru/docs/foundation-models/ug/topics/api-ref) ·
+[Модели Cloud.ru](https://cloud.ru/docs/foundation-models/ug/topics/overview__available__models)
 
-Без `--config` CLI загружает `config/local.toml`, если он есть, или использует
-настройки по умолчанию. `--workspace` выбирает рабочую папку. В `chat` команда
-`/exit` завершает беседу. Примеры настроек находятся в [config/example.toml](config/example.toml)
-и [.env.example](.env.example).
+В `.env` задайте отдельный случайный `LITELLM_MASTER_KEY` с префиксом `sk-` и
+случайный буквенно-цифровой `POSTGRES_PASSWORD`. Запустите шлюз, БД и Jaeger:
+
+```bash
+docker compose up -d
+docker compose logs -f gateway
+```
+
+После запуска откройте [LiteLLM Admin UI](http://127.0.0.1:4000/ui). В стандартной
+конфигурации для входа используется логин `admin` и мастер-ключ как пароль.
+Создайте виртуальный ключ с доступом к `assistant` и `assistant-embedding`,
+с лимитами и `max_budget` в USD. Для модели, цены которой нет в LiteLLM, задайте
+`input_cost_per_token` и `output_cost_per_token` в USD за один токен в
+[`config/litellm.example.yaml`](config/litellm.example.yaml). После изменения
+перезапустите `docker compose restart gateway`. Без цены платный вызов нельзя
+корректно учитывать в денежном бюджете. [Бюджеты LiteLLM](https://docs.litellm.ai/docs/proxy/key_budgets)
+
+Передайте приложению только виртуальный ключ. В Bash это
+`export MINI_AGENT_GATEWAY_KEY='ваш-виртуальный-ключ'`, в PowerShell
+`$env:MINI_AGENT_GATEWAY_KEY = 'ваш-виртуальный-ключ'`.
+`docker compose` загружает `.env` для своих сервисов, CLI читает окружение
+текущего терминала.
+
+```bash
+mini-agent --config config/example.toml doctor
+mini-agent --config config/example.toml ask "Привет!"
+mini-agent --config config/example.toml chat
+mini-agent --config config/example.toml usage
+```
+
+`doctor` проверяет доступность прокси и разрешённые для ключа алиасы.
+`ask` отправляет один запрос, `chat` открывает беседу. Выйти можно через `/exit`.
+Без `--config` CLI загружает `config/local.toml`, если он есть, или настройки по умолчанию.
+Пути в конфигурации считаются от текущей папки. `--workspace` выбирает рабочую папку.
+
+Без ключа модели можно запустить [проверку с локальным провайдером](tests/README.md).
+
+### Telegram и память
+
+Создайте бота через BotFather. В терминале с тем же конфигом и ключом шлюза
+задайте `MINI_AGENT_TELEGRAM_TOKEN` и числовой `MINI_AGENT_TELEGRAM_OWNER_ID`,
+затем выполните:
+
+```bash
+mini-agent --config config/example.toml telegram
+```
+
+В личном чате с ботом отправьте `/start`, затем сообщение «Кодовое слово — Север».
+После ответа откройте CLI из корня того же проекта с той же базой данных
+и спросите кодовое слово. По умолчанию оба канала используют сессию `local`.
+При смене `channels.telegram.session_id` укажите то же значение в CLI через `--session`.
+
+В любом канале команда `/remember Я предпочитаю чёрный чай` сохраняет факт.
+`/recall Какой напиток я люблю?` ищет его по смыслу, в том числе из новой сессии.
+Подходящие факты также добавляются к обычному запросу модели.
+
+JSON-логи идут в stderr. `mini-agent usage` показывает токены, известную стоимость
+и идентификаторы вызовов для сверки с LiteLLM Admin UI. Трассы с именем сервиса
+`mini-agent` доступны в [Jaeger](http://127.0.0.1:16686/).
 
 ### Файлы, скиллы, MCP и команды
 
@@ -43,7 +98,8 @@ mini-agent --config config/example.toml chat
   локальный образ `ubuntu:24.04`, который можно подготовить командой
   `docker pull ubuntu:24.04`. Для нативного PowerShell 7+ под Windows укажите
   `sandbox.windows_image` с `pwsh`, совместимый с Windows-хостом и Hyper-V.
-  Для PowerShell в Linux-контейнере укажите `sandbox.linux_powershell_image`.
+  Для PowerShell в Linux-контейнере образ в примере можно скачать командой
+  `docker pull mcr.microsoft.com/powershell:7.4-ubuntu-22.04`.
   На macOS команды запускаются в Linux-контейнере через Docker.
 - `context_budget` задаёт размер окна, а `reply_tokens` резервирует место для
   ответа модели. Размер входа оценивается по UTF-8; при переполнении старые
@@ -52,7 +108,7 @@ mini-agent --config config/example.toml chat
 
 Описание архитектуры, границы работы двух разработчиков и сценарий защиты
 собраны в [docs/architecture](docs/architecture/README.md).
-Заготовки пяти компонентов harness, настройки и сценарии приёмки описаны
+Пять компонентов harness, настройки и сценарии приёмки описаны
 в [карте реализации harness](docs/architecture/harness.md).
 
 ## Структура по nanobot

@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 
 from mini_agent.contracts import LLMGateway, Message, ToolSpec
+from mini_agent.observability.tracing import span
 
 SUMMARY_PREFIX = "Сводка предыдущих сообщений и выполненных действий:\n"
 SUMMARY_REQUEST = Message(
@@ -134,5 +135,6 @@ class ContextManager:
             if limit == 0:
                 return transcript
             excerpt = clip_text(transcript, limit, keep_end=True)
-        reply = await self.gateway.complete([SUMMARY_REQUEST, Message("user", excerpt)], ())
+        with span("context.compact"):
+            reply = await self.gateway.complete([SUMMARY_REQUEST, Message("user", excerpt)], ())
         return reply.message.content or excerpt

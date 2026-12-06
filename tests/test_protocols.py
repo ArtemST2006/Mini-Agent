@@ -140,6 +140,7 @@ class CliProtocolTest(TestCase):
             workspace = Path(temporary)
             config = workspace / "test.toml"
             config.write_text(
+                f'database = {json.dumps(str(workspace / "test.sqlite3"))}\n'
                 '[gateway]\nbase_url = "http://gateway.test/v1"\n'
                 '[[mcp]]\nname = "demo"\nurl = "http://mcp.test/mcp"\n'
                 'token_env = "DEMO_TOKEN"\ntools = ["get_date"]\n',

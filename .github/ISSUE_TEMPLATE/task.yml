@@ -1,0 +1,35 @@
+name: Задача разработки
+description: Отдельный модуль или законченный сценарий лабораторной
+title: "[модуль] Краткое описание"
+body:
+  - type: input
+    id: area
+    attributes:
+      label: Модуль и критерий лабораторной
+      placeholder: "Например: память — долговременный векторный поиск"
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Ожидаемый результат
+      description: Какое поведение должно появиться и как его продемонстрировать?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Границы задачи и зависимости
+      description: Какие файлы затрагиваются? Какие контракты нужны от других участников?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерии приёмки
+      value: |
+        - [ ] Основной сценарий работает.
+        - [ ] Ошибки и ограничения описаны и проверены.
+        - [ ] Документация и примеры обновлены.
+    validations:
+      required: true

@@ -1,0 +1,18 @@
+# Конфигурация отдельного процесса LiteLLM Proxy.
+model_list:
+  - model_name: assistant
+    litellm_params:
+      model: os.environ/LITELLM_CHAT_MODEL
+      api_key: os.environ/PROVIDER_API_KEY
+  - model_name: assistant-embedding
+    litellm_params:
+      model: openai/text-embedding-3-small
+      api_key: os.environ/PROVIDER_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/LITELLM_DATABASE_URL
+  store_prompts_in_spend_logs: false
+
+litellm_settings:
+  json_logs: true

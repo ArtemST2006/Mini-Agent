@@ -50,6 +50,24 @@ class ObservabilitySettings:
 
 
 @dataclass(frozen=True)
+class CalendarSettings:
+    calendar_id: str = "primary"
+    access_token: str = field(default="", repr=False)
+    client_id: str = ""
+    client_secret: str = field(default="", repr=False)
+    refresh_token: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
+class IntegrationSettings:
+    timezone: str = "UTC"
+    brave_key: str = field(default="", repr=False)
+    calendar: CalendarSettings = field(default_factory=CalendarSettings)
+    external_calendar_url: str = ""
+    github_token: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
 class Settings:
     workspace: Path = Path("workspace")
     database: str = "data/mini-agent.sqlite3"
@@ -61,6 +79,7 @@ class Settings:
     mcp: tuple[MCPSettings, ...] = ()
     telegram: TelegramSettings = field(default_factory=TelegramSettings)
     observability: ObservabilitySettings = field(default_factory=ObservabilitySettings)
+    integrations: IntegrationSettings = field(default_factory=IntegrationSettings)
 
 
 def _text(table: dict, key: str, default: str = "") -> str:
@@ -137,6 +156,28 @@ def _telegram_settings(data: dict) -> TelegramSettings:
     return TelegramSettings(token, int(owner) if owner else None, session)
 
 
+def _integration_settings(data: dict) -> IntegrationSettings:
+    integrations = _table(data, "integrations")
+    calendar = _table(integrations, "calendar")
+    return IntegrationSettings(
+        timezone=os.environ.get(
+            "MINI_AGENT_TIMEZONE", _text(integrations, "timezone", "UTC")
+        ).strip(),
+        brave_key=os.environ.get("MINI_AGENT_BRAVE_SEARCH_KEY", "").strip(),
+        calendar=CalendarSettings(
+            calendar_id=_text(calendar, "id", "primary"),
+            access_token=os.environ.get("MINI_AGENT_GOOGLE_ACCESS_TOKEN", "").strip(),
+            client_id=os.environ.get("MINI_AGENT_GOOGLE_CLIENT_ID", "").strip(),
+            client_secret=os.environ.get("MINI_AGENT_GOOGLE_CLIENT_SECRET", "").strip(),
+            refresh_token=os.environ.get("MINI_AGENT_GOOGLE_REFRESH_TOKEN", "").strip(),
+        ),
+        external_calendar_url=os.environ.get(
+            "MINI_AGENT_EXTERNAL_CALENDAR_URL", _text(integrations, "external_calendar_url")
+        ).strip(),
+        github_token=os.environ.get("MINI_AGENT_GITHUB_TOKEN", "").strip(),
+    )
+
+
 def load_settings(config: Path | None = None, workspace: Path | None = None) -> Settings:
     default_path = Path("config/local.toml")
     if config is None and default_path.is_file():
@@ -188,4 +229,5 @@ def load_settings(config: Path | None = None, workspace: Path | None = None) -> 
         mcp=_mcp_servers(data),
         telegram=_telegram_settings(data),
         observability=ObservabilitySettings(otlp),
+        integrations=_integration_settings(data),
     )

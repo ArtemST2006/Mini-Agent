@@ -7,11 +7,12 @@ import sys
 from pathlib import Path
 
 from mini_agent import PROJECT_NAME, __version__
-from mini_agent.app import Harness, build_harness, create_gateway
+from mini_agent.app import Harness, build_harness, build_reminders, create_gateway
 from mini_agent.bus.queue import TERMINAL_STATES
 from mini_agent.bus.worker import POLL_INTERVAL
 from mini_agent.channels.telegram import TelegramChannel
 from mini_agent.config.schema import Settings, load_settings
+from mini_agent.cron.service import ReminderService
 from mini_agent.observability.logging import configure_logging
 from mini_agent.observability.tracing import configure_tracing
 from mini_agent.observability.usage import UsageStore
@@ -38,6 +39,7 @@ async def _telegram(app: Harness, settings: Settings) -> None:
         token=telegram.token,
         owner_id=telegram.owner_id,
         session_id=telegram.session_id,
+        reminders=app.reminders,
     )
     stop = asyncio.Event()
     worker = asyncio.create_task(app.worker.run(stop))
@@ -53,6 +55,19 @@ async def _telegram(app: Harness, settings: Settings) -> None:
 
 async def _run(args: argparse.Namespace) -> int:
     settings = load_settings(args.config, args.workspace)
+    if args.command == "remind":
+        item = build_reminders(settings).schedule(args.message, args.at, args.repeat)
+        print(f"Напоминание {item['id']} назначено на {item['at']}.")
+        return 0
+    if args.command == "reminders":
+
+        async def print_reminder(text: str) -> None:
+            print(text, flush=True)
+
+        print(f"{PROJECT_NAME} — ожидание напоминаний. Ctrl+C для выхода.", flush=True)
+        with configure_logging(), configure_tracing(settings.observability.otlp_endpoint):
+            await ReminderService(build_reminders(settings)).run(print_reminder)
+        return 0
     if args.command == "usage":
         print(UsageStore(settings.database).report())
         return 0
@@ -100,6 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("telegram", help="Запустить Telegram-бота и worker")
     commands.add_parser("doctor", help="Проверить URL шлюза, ключ и алиасы")
     commands.add_parser("usage", help="Показать локальный учёт расхода шлюза")
+    remind = commands.add_parser("remind", help="Запланировать напоминание без модели")
+    remind.add_argument("message", help="Текст напоминания")
+    remind.add_argument("--at", required=True, help="Дата и время в ISO 8601")
+    remind.add_argument("--repeat", choices=("once", "daily", "weekly"), default="once")
+    commands.add_parser("reminders", help="Принимать напоминания в терминале")
 
     args = parser.parse_args(argv)
     if not args.command:

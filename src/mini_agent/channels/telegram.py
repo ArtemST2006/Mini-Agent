@@ -8,6 +8,7 @@ from filelock import FileLock, Timeout
 
 from mini_agent import PROJECT_NAME
 from mini_agent.bus.queue import PersistentTaskQueue
+from mini_agent.cron.service import ReminderService
 from mini_agent.http import HTTPRequestError, http_open, read_json
 
 logger = logging.getLogger(__name__)
@@ -19,12 +20,19 @@ class TelegramChannel:
     title = PROJECT_NAME
 
     def __init__(
-        self, queue: PersistentTaskQueue, *, token: str, owner_id: int, session_id: str
+        self,
+        queue: PersistentTaskQueue,
+        *,
+        token: str,
+        owner_id: int,
+        session_id: str,
+        reminders: ReminderService | None = None,
     ) -> None:
         self.queue = queue
         self.token = token
         self.owner_id = owner_id
         self.session_id = session_id
+        self.reminders = reminders
         self.bot_id = token.partition(":")[0]
         self.delivery_key = f"{self.bot_id}:{owner_id}"
         self.lock = FileLock(Path(f"{queue.database}.telegram-{self.bot_id}.lock"), timeout=0)
@@ -48,6 +56,8 @@ class TelegramChannel:
                 },
             )
             tasks = [asyncio.create_task(self._poll()), asyncio.create_task(self._deliver())]
+            if self.reminders is not None:
+                tasks.append(asyncio.create_task(self.reminders.run(self._send_reminder)))
             await asyncio.gather(*tasks)
         finally:
             for task in tasks:
@@ -115,6 +125,9 @@ class TelegramChannel:
                 await self._retry(error)
             else:
                 await self.queue.mark_delivered(result.task_id, self.delivery_key)
+
+    async def _send_reminder(self, text: str) -> None:
+        await self.send(self.session_id, text)
 
     async def send(self, session_id: str, text: str) -> None:
         if session_id != self.session_id:

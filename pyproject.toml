@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mini-agent"
+version = "0.1.0"
+description = "Персональный ИИ-ассистент Mini-Agent"
+requires-python = ">=3.11"
+dependencies = [
+    "PyYAML>=6,<7",
+    "filelock>=3.16,<4",
+    "opentelemetry-sdk>=1.30,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.11,<1", "pytest>=8,<10"]
+
+[project.scripts]
+mini-agent = "mini_agent.cli.entry:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+mini_agent = ["skills/*/SKILL.md"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

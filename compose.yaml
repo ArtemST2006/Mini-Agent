@@ -1,0 +1,43 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - litellm-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "litellm", "-d", "litellm"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    image: ghcr.io/berriai/litellm:v1.112.2
+    command: ["--config", "/app/litellm-config.yaml", "--port", "4000"]
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+      LITELLM_DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD}@database:5432/litellm
+      LITELLM_CHAT_MODEL: ${LITELLM_CHAT_MODEL:-openai/GigaChat/GigaChat-4-37B-A3}
+      LITELLM_EMBEDDING_MODEL: ${LITELLM_EMBEDDING_MODEL:-openai/BAAI/bge-m3}
+      PROVIDER_API_BASE: ${PROVIDER_API_BASE:-https://foundation-models.api.cloud.ru/v1}
+      PROVIDER_API_KEY: ${PROVIDER_API_KEY:?Set PROVIDER_API_KEY in .env}
+    volumes:
+      - ./config/litellm.example.yaml:/app/litellm-config.yaml:ro
+    depends_on:
+      database:
+        condition: service_healthy
+
+  traces:
+    image: jaegertracing/all-in-one:1.76.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:16686:16686"
+
+volumes:
+  litellm-db:

@@ -1,0 +1,28 @@
+# Маршруты к OpenAI-совместимому API провайдера.
+model_list:
+  - model_name: assistant
+    litellm_params:
+      model: os.environ/LITELLM_CHAT_MODEL
+      api_base: os.environ/PROVIDER_API_BASE
+      api_key: os.environ/PROVIDER_API_KEY
+      # Для моделей без цены в LiteLLM задайте input_cost_per_token и
+      # output_cost_per_token числом в USD за один токен.
+    model_info:
+      mode: chat
+  - model_name: assistant-embedding
+    litellm_params:
+      model: os.environ/LITELLM_EMBEDDING_MODEL
+      api_base: os.environ/PROVIDER_API_BASE
+      api_key: os.environ/PROVIDER_API_KEY
+      # Для модели без цены в LiteLLM задайте input_cost_per_token.
+    model_info:
+      mode: embedding
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/LITELLM_DATABASE_URL
+  store_prompts_in_spend_logs: false
+
+litellm_settings:
+  json_logs: true
+  turn_off_message_logging: true

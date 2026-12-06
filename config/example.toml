@@ -1,0 +1,36 @@
+# Настройки локального запуска. Относительные пути считаются от текущего каталога.
+workspace = "workspace"
+database = "data/mini-agent.sqlite3"
+max_steps = 12
+context_budget = 24000
+reply_tokens = 2048
+
+[gateway]
+# Маршрутизация, токен-бюджеты и биллинг настраиваются в самом прокси.
+base_url = "http://127.0.0.1:4000/v1"
+model = "assistant"
+embedding_model = "assistant-embedding"
+key_env = "MINI_AGENT_GATEWAY_KEY" # virtual key шлюза, не ключ провайдера
+timeout = 90
+
+[sandbox]
+linux_image = "ubuntu:24.04"
+windows_image = "" # Нативный Windows-образ с PowerShell 7+, подходящий хосту.
+linux_powershell_image = "mcr.microsoft.com/powershell:7.4-ubuntu-22.04"
+timeout = 30
+max_output = 16000
+
+[channels.telegram]
+token_env = "MINI_AGENT_TELEGRAM_TOKEN"
+owner_id_env = "MINI_AGENT_TELEGRAM_OWNER_ID"
+session_id = "local" # Совпадает с сессией CLI по умолчанию.
+
+[observability]
+otlp_endpoint = "http://127.0.0.1:4318/v1/traces"
+
+# Пример подключения MCP по Streamable HTTP.
+# [[mcp]]
+# name = "calendar"
+# url = "http://127.0.0.1:8001/mcp"
+# token_env = "CALENDAR_MCP_TOKEN"
+# tools = ["list_events"]

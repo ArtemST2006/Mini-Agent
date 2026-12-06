@@ -27,7 +27,10 @@ def serialize_message(message: Message) -> dict:
             {
                 "id": call.id,
                 "type": "function",
-                "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+                "function": {
+                    "name": call.name,
+                    "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                },
             }
             for call in message.tool_calls
         ]
@@ -195,11 +198,17 @@ class ProxyGateway:
                 call_id = response.headers.get("x-litellm-call-id")
                 cost = _cost(response.headers.get("x-litellm-response-cost"))
         except HTTPRequestError as error:
+            if _budget_exhausted(error.response_body):
+                raise GatewayError(
+                    f"LLM-шлюз: исчерпан бюджет виртуального ключа. {error}"
+                ) from None
             hint = ""
             if error.status is None:
                 hint = f". Проверьте запуск LiteLLM Proxy и его адрес {self.base_url}"
             elif error.status == 401:
                 hint = ". Проверьте виртуальный ключ шлюза"
+            elif error.status == 403:
+                hint = ". Проверьте доступ ключа к модели"
             elif error.status == 429:
                 hint = ". Проверьте бюджет ключа и лимиты провайдера"
             raise GatewayError(f"LLM-шлюз: {error}{hint}") from error
@@ -220,3 +229,12 @@ def _cost(value: str | None) -> Decimal | None:
     except InvalidOperation:
         return None
     return amount if amount.is_finite() and amount >= 0 else None
+
+
+def _budget_exhausted(body: bytes) -> bool:
+    try:
+        error = json.loads(body)["error"]
+        description = f"{error.get('type', '')} {error.get('message', '')}".casefold()
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+    return "budget" in description and ("exceed" in description or "exhaust" in description)

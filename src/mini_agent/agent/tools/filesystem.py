@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import stat
+from codecs import BOM_UTF8
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -68,11 +69,15 @@ class WorkspaceFiles:
     def _write_text(self, path: Path, text: str) -> None:
         target = workspace_path(self.root, path)
         data = text.encode("utf-8")
-        if len(data) > self.max_text_bytes:
-            raise ValueError(f"Файл превышает лимит {self.max_text_bytes} байт")
         if target.exists() and not target.is_file():
             raise ValueError(f"Путь не является файлом: {path}")
         mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else None
+        if mode is not None and not data.startswith(BOM_UTF8):
+            with target.open("rb") as stream:
+                if stream.read(len(BOM_UTF8)) == BOM_UTF8:
+                    data = BOM_UTF8 + data
+        if len(data) > self.max_text_bytes:
+            raise ValueError(f"Файл превышает лимит {self.max_text_bytes} байт")
         temporary = None
         try:
             with NamedTemporaryFile(dir=target.parent, delete=False) as stream:

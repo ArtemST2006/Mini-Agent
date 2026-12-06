@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from mini_agent.contracts import CommandResult
 
+DEFAULT_POWERSHELL_IMAGE = "mcr.microsoft.com/powershell:7.4-ubuntu-22.04"
 
 class DockerSandbox:
     def __init__(
@@ -18,7 +19,7 @@ class DockerSandbox:
         *,
         linux_image: str = "ubuntu:24.04",
         windows_image: str = "",
-        linux_powershell_image: str = "",
+        linux_powershell_image: str = DEFAULT_POWERSHELL_IMAGE,
         timeout: float = 30,
         max_output: int = 16_000,
     ) -> None:
@@ -29,11 +30,23 @@ class DockerSandbox:
         self.timeout = timeout
         self.max_output = max_output
 
-    async def run(
-        self, command: str, shell: Literal["bash", "pwsh"] = "bash"
-    ) -> CommandResult:
+    async def run(self, command: str, shell: Literal["bash", "pwsh"] = "bash") -> CommandResult:
         name = f"mini-agent-{uuid4().hex}"
-        args = self._run_args(name, command, shell)
+        args = self._create_args(name, command, shell)
+        try:
+            # Сначала дождаться создания, затем запустить код с его собственным тайм-аутом.
+            # При остановке docker start контейнер с известным именем уже можно удалить.
+            setup_timeout = max(30, self.timeout)
+            created = await self._execute(args, setup_timeout, "подготовки контейнера")
+            if created.exit_code != 0:
+                return created
+            return await self._execute(
+                ["docker", "start", "--attach", name], self.timeout, "команды"
+            )
+        finally:
+            await self._remove(name)
+
+    async def _execute(self, args: list[str], timeout: float, stage: str) -> CommandResult:
         try:
             process = await asyncio.create_subprocess_exec(
                 *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
@@ -46,21 +59,20 @@ class DockerSandbox:
         )
         try:
             stdout, stderr, status = await asyncio.wait_for(
-                asyncio.shield(streams), timeout=self.timeout
+                asyncio.shield(streams), timeout=timeout
             )
         except (TimeoutError, asyncio.CancelledError) as error:
             if process.returncode is None:
                 with suppress(ProcessLookupError):
                     process.kill()
-            await self._remove(name)
             with suppress(TimeoutError):
                 await asyncio.wait_for(streams, timeout=5)
             if isinstance(error, asyncio.CancelledError):
                 raise
-            return CommandResult(124, "", f"Превышен тайм-аут команды ({self.timeout:g} с)")
+            return CommandResult(124, "", f"Превышен тайм-аут {stage} ({timeout:g} с)")
         return CommandResult(status, stdout, stderr)
 
-    def _run_args(self, name: str, command: str, shell: Literal["bash", "pwsh"]) -> list[str]:
+    def _create_args(self, name: str, command: str, shell: Literal["bash", "pwsh"]) -> list[str]:
         windows = shell == "pwsh" and bool(self.windows_image)
         if shell == "bash":
             image = self.linux_image
@@ -84,27 +96,41 @@ class DockerSandbox:
         csv.writer(mount, lineterminator="\n").writerow(
             ["type=bind", f"source={self.workspace}", f"target={destination}", "readonly"]
         )
-        args = ["docker", "run", "--rm", "--name", name, "--pull=never", "--memory=512m"]
+        args = ["docker", "create", "--rm", "--name", name, "--pull=never", "--memory=512m"]
         if windows:
             args.append("--isolation=hyperv")
         else:
             uid = getattr(os, "getuid", lambda: 65534)() or 65534
             gid = getattr(os, "getgid", lambda: 65534)() or 65534
-            args.extend([
-                "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                "--cpus=1", "--pids-limit=64", "--read-only",
-                "--tmpfs=/tmp:rw,nosuid,nodev,size=64m", "--env", "HOME=/tmp",
-                "--user", f"{uid}:{gid}",
-            ])
+            args.extend(
+                [
+                    "--network=none",
+                    "--cap-drop=ALL",
+                    "--security-opt=no-new-privileges",
+                    "--cpus=1",
+                    "--pids-limit=64",
+                    "--read-only",
+                    "--tmpfs=/tmp:rw,nosuid,nodev,size=64m",
+                    "--env",
+                    "HOME=/tmp",
+                    "--user",
+                    f"{uid}:{gid}",
+                ]
+            )
         # Docker может автоматически передавать прокси из конфигурации клиента.
         for key in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"):
             args.extend(["--env", f"{key}=", "--env", f"{key.lower()}="])
         if shell == "pwsh":
             args.extend(["--env", "POWERSHELL_TELEMETRY_OPTOUT=1"])
         return args + [
-            "--mount", mount.getvalue().removesuffix("\n"), "--workdir", destination,
-            "--entrypoint", shell,
-            image, *shell_args,
+            "--mount",
+            mount.getvalue().removesuffix("\n"),
+            "--workdir",
+            destination,
+            "--entrypoint",
+            shell,
+            image,
+            *shell_args,
         ]
 
     async def _read_output(self, stream: asyncio.StreamReader) -> str:
@@ -121,8 +147,12 @@ class DockerSandbox:
     async def _remove(name: str) -> None:
         with suppress(OSError):
             cleanup = await asyncio.create_subprocess_exec(
-                "docker", "rm", "-f", name,
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                "docker",
+                "rm",
+                "-f",
+                name,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
             )
             try:
                 await asyncio.wait_for(cleanup.wait(), timeout=5)

@@ -1,16 +1,21 @@
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_RESPONSE_BYTES = 2_000_000
+MAX_ERROR_BYTES = 8_192
 
 
 class HTTPRequestError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, *, response_body: bytes = b""
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.response_body = response_body
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -44,8 +49,13 @@ def http_open(url, *, timeout, method="POST", payload=None, headers=None, form=N
         with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
             yield response
     except HTTPError as error:
+        details = b""
+        with suppress(OSError, HTTPException, AttributeError):
+            details = error.read(MAX_ERROR_BYTES)
         error.close()
-        raise HTTPRequestError(f"Сервер вернул HTTP {error.code}", error.code) from None
+        raise HTTPRequestError(
+            f"Сервер вернул HTTP {error.code}", error.code, response_body=details
+        ) from None
     except (TimeoutError, URLError, OSError):
         raise HTTPRequestError("Нет ответа от сервера или истёк тайм-аут") from None
 

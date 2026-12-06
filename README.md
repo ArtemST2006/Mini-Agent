@@ -82,6 +82,51 @@ JSON-логи идут в stderr. `mini-agent usage` показывает ток
 и идентификаторы вызовов для сверки с LiteLLM Admin UI. Трассы с именем сервиса
 `mini-agent` доступны в [Jaeger](http://127.0.0.1:16686/).
 
+### Пять базовых функций
+
+Команды ниже запускаются из корня проекта и используют тот же шлюз, который
+нужен для обычного чата. В Telegram можно отправить те же фразы.
+
+| Функция | Что попросить | Настройки |
+| --- | --- | --- |
+| Поиск в интернете | «Найди информацию о Python и дай ссылки» | По умолчанию поиск идёт по Википедии. Для поиска по всему вебу задайте `MINI_AGENT_BRAVE_SEARCH_KEY`. |
+| Напоминания | «Напомни мне завтра в 09:00 отправить отчёт» | Часовой пояс берётся из `integrations.timezone` или `MINI_AGENT_TIMEZONE`. Запущенный Telegram-бот доставляет уведомления владельцу. |
+| Личный Google Calendar | «Какие события у меня завтра?» | Подключите OAuth с правом чтения событий по инструкции ниже. |
+| Внешний календарь | «Покажи ближайшие события внешнего календаря» | В примере подключены «Праздники России». Укажите свой публичный ICS-URL в `integrations.external_calendar_url` или `MINI_AGENT_EXTERNAL_CALENDAR_URL`. |
+| GitHub | «Найди три открытые задачи в python/cpython» | Публичные репозитории доступны без ключа. Для приватного репозитория укажите `MINI_AGENT_GITHUB_TOKEN` с правами чтения. |
+
+Напоминания сохраняются в общей SQLite. Для проверки без модели и Telegram
+задайте напоминание в одном PowerShell и запустите доставку в другом:
+
+```powershell
+$at = (Get-Date).AddMinutes(1).ToString("yyyy-MM-ddTHH:mm:sszzz")
+mini-agent --config config/example.toml remind "Проверить Mini-Agent" --at $at
+mini-agent --config config/example.toml reminders
+```
+
+`reminders` выводит уведомления в терминал. В обычной работе эту роль выполняет
+`telegram`. На одну SQLite достаточно одного процесса доставки. Для `remind`
+можно указать `--repeat daily` или `--repeat weekly`. В беседе доступны запросы
+«покажи мои напоминания» и «отмени напоминание с таким ID».
+
+#### Подключение личного календаря
+
+Включите Google Calendar API для своего OAuth-клиента и получите токен доступа
+со scope `https://www.googleapis.com/auth/calendar.events.readonly`. Для быстрой
+проверки токен можно получить в OAuth 2.0 Playground. Затем в том же терминале
+передайте его CLI или боту. [OAuth Playground](https://developers.google.com/oauthplayground/)
+
+```powershell
+$env:MINI_AGENT_GOOGLE_ACCESS_TOKEN = "токен-доступа-Google"
+mini-agent --config config/example.toml ask "Покажи мои события на сегодня"
+```
+
+Для автоматического обновления токена укажите `MINI_AGENT_GOOGLE_CLIENT_ID`,
+`MINI_AGENT_GOOGLE_CLIENT_SECRET` и `MINI_AGENT_GOOGLE_REFRESH_TOKEN`. По умолчанию
+читается основной календарь `primary`. Выбрать другой можно в
+`[integrations.calendar]` через `id`.
+[Документация Google Calendar API](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
+
 ### Файлы, скиллы, MCP и команды
 
 - Файловые инструменты работают с UTF-8 внутри рабочей папки. Для правки агент

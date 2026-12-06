@@ -16,8 +16,11 @@ from mini_agent.bus.queue import PersistentTaskQueue
 from mini_agent.bus.worker import TaskWorker
 from mini_agent.config.schema import Settings
 from mini_agent.contracts import ConversationStore, LLMGateway, LongTermMemory, Sandbox
+from mini_agent.cron.service import ReminderService, ReminderStore
+from mini_agent.dates import timezone
 from mini_agent.execution.sandbox import DockerSandbox
 from mini_agent.gateway.client import ProxyGateway
+from mini_agent.integrations.tools import register_assistant_tools
 from mini_agent.observability.usage import UsageStore
 from mini_agent.session.history import ConversationRepository
 
@@ -36,6 +39,7 @@ async def build_app(
     conversations: ConversationStore | None = None,
     sandbox: Sandbox | None = None,
     memory: LongTermMemory | None = None,
+    reminders: ReminderStore | None = None,
 ) -> AsyncIterator[Agent]:
     if gateway is None:
         gateway = create_gateway(settings, UsageStore(settings.database))
@@ -51,6 +55,9 @@ async def build_app(
     workspace = WorkspaceTools(settings.workspace)
     workspace.register(tools)
     tools.register(ShellTool(sandbox))
+    if reminders is None:
+        reminders = build_reminders(settings)
+    register_assistant_tools(tools, settings.integrations, reminders)
 
     clients = []
     try:
@@ -84,10 +91,15 @@ async def build_app(
                 logger.warning("mcp.close_error", extra={"error_type": type(error).__name__})
 
 
+def build_reminders(settings: Settings) -> ReminderStore:
+    return ReminderStore(settings.database, timezone(settings.integrations.timezone))
+
+
 @dataclass(frozen=True)
 class Harness:
     queue: PersistentTaskQueue
     worker: TaskWorker
+    reminders: ReminderService
 
 
 @asynccontextmanager
@@ -96,5 +108,6 @@ async def build_harness(settings: Settings) -> AsyncIterator[Harness]:
     gateway = create_gateway(settings, UsageStore(settings.database))
     model = settings.gateway.embedding_model
     memory = VectorMemory(gateway, settings.database, model=model) if model else None
-    async with build_app(settings, gateway=gateway, memory=memory) as agent:
-        yield Harness(queue, TaskWorker(queue, agent, memory))
+    reminders = build_reminders(settings)
+    async with build_app(settings, gateway=gateway, memory=memory, reminders=reminders) as agent:
+        yield Harness(queue, TaskWorker(queue, agent, memory), ReminderService(reminders))

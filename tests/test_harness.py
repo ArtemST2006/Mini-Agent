@@ -55,6 +55,35 @@ class HarnessTest(IsolatedAsyncioTestCase):
                 await queue.get_result(waiting.id), TaskResult(waiting.id, "done", "Готово")
             )
 
+    async def test_same_worker_never_recovers_its_own_active_task(self):
+        with TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            settings = Settings(workspace=workspace, database=str(workspace / "test.sqlite3"))
+            entered = asyncio.Event()
+            release = asyncio.Event()
+
+            async def answer(task):
+                entered.set()
+                await release.wait()
+                return task.text
+
+            async with build_harness(settings) as app:
+                app.worker.agent.run = AsyncMock(side_effect=answer)
+                first = await app.queue.enqueue("local", "cli", "Первый запрос")
+                second = await app.queue.enqueue("local", "telegram", "Второй запрос")
+                running = asyncio.create_task(app.worker.run_once())
+                try:
+                    await asyncio.wait_for(entered.wait(), 2)
+                    self.assertFalse(await app.worker.run_once())
+                    self.assertEqual((await app.queue.get_result(first.id)).state, "running")
+                    self.assertEqual((await app.queue.get_result(second.id)).state, "queued")
+                finally:
+                    release.set()
+                    await running
+                self.assertTrue(await app.worker.run_once())
+                self.assertEqual((await app.queue.get_result(first.id)).text, first.text)
+                self.assertEqual((await app.queue.get_result(second.id)).text, second.text)
+
     async def test_cli_and_telegram_share_history_memory_and_usage_after_restart(self):
         def gateway(_self, path, body):
             if path == "/embeddings":

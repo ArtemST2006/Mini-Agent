@@ -1,6 +1,6 @@
 import json
-from collections.abc import Sequence
-from dataclasses import asdict
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, replace
 
 from mini_agent.contracts import LLMGateway, Message, ToolSpec
 from mini_agent.observability.tracing import span
@@ -57,6 +57,37 @@ def _exchanges(messages: Sequence[Message]) -> list[list[Message]]:
     return exchanges
 
 
+def _fit_latest_exchange(
+    user: Message,
+    exchange: Sequence[Message],
+    cost: Callable[[Sequence[Message]], int],
+    preferred_limit: int,
+    input_budget: int,
+) -> list[Message]:
+    if cost([user, *exchange]) <= input_budget:
+        return list(exchange)
+
+    def clip_outputs(limit: int) -> list[Message]:
+        return [
+            replace(message, content=clip_text(message.content or "", limit))
+            if message.role == "tool"
+            else message
+            for message in exchange
+        ]
+
+    overhead = cost([user, *clip_outputs(0)])
+    if overhead > input_budget:
+        raise ContextLimitError("Последний вызов инструмента не помещается в окно контекста")
+    limit = max(preferred_limit, overhead)
+    results = sum(message.role == "tool" for message in exchange)
+    output_limit = (limit - overhead) // results
+    while True:
+        clipped = clip_outputs(output_limit)
+        if cost([user, *clipped]) <= limit:
+            return clipped
+        output_limit //= 2
+
+
 class ContextManager:
     def __init__(
         self, gateway: LLMGateway, *, context_budget: int = 24_000, reply_tokens: int = 2048
@@ -97,9 +128,15 @@ class ContextManager:
         active_tail: list[Message] = []
         active_exchanges = _exchanges(active[1:])
         for exchange in reversed(active_exchanges):
-            if cost([user, *exchange, *active_tail]) > recent_limit:
+            if cost([user, *exchange, *active_tail]) <= recent_limit:
+                active_tail = exchange + active_tail
+            elif not active_tail:
+                # После исполнения последнего вызова сохраняем его ID и все ответы.
+                active_tail = _fit_latest_exchange(
+                    user, exchange, cost, recent_limit, self.input_budget
+                )
+            else:
                 break
-            active_tail = exchange + active_tail
         old_count = len(turns)
         retained = [user, *active_tail]
         if len(active_tail) == len(active) - 1:
@@ -110,7 +147,7 @@ class ContextManager:
                 old_count -= 1
 
         dropped = [message for turn in turns[:old_count] for message in turn]
-        dropped.extend(active[1:len(active) - len(active_tail)])
+        dropped.extend(active[1 : len(active) - len(active_tail)])
         remaining = self.input_budget - cost(retained) - summary_overhead
         if not dropped or remaining <= 32:
             return retained

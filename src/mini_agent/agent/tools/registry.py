@@ -65,9 +65,10 @@ def native_tool(
     handler: Callable[..., object],
     *,
     required: tuple[str, ...],
+    optional: tuple[str, ...] = (),
     integers: tuple[str, ...] = (),
 ) -> NativeTool:
-    properties = dict.fromkeys(required, {"type": "string"})
+    properties = dict.fromkeys((*required, *optional), {"type": "string"})
     properties.update(dict.fromkeys(integers, {"type": "integer"}))
     parameters = {
         "type": "object",

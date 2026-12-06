@@ -28,6 +28,14 @@ session_id = "local" # Совпадает с сессией CLI по умолч�
 [observability]
 otlp_endpoint = "http://127.0.0.1:4318/v1/traces"
 
+[integrations]
+timezone = "Europe/Samara"
+# Публичный пример. Для расписания вуза или команды подставьте его ICS.
+external_calendar_url = "https://calendar.google.com/calendar/ical/ru.russian%23holiday%40group.v.calendar.google.com/public/basic.ics"
+
+[integrations.calendar]
+id = "primary"
+
 # Пример подключения MCP по Streamable HTTP.
 # [[mcp]]
 # name = "calendar"

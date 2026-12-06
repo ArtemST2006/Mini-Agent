@@ -2,6 +2,7 @@ import asyncio
 import base64
 import csv
 import json
+from codecs import BOM_UTF8
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase, TestCase
@@ -48,6 +49,14 @@ class WorkspaceTest(TestCase):
             with self.assertRaises(ValueError):
                 files.edit_text(path, "нет такого фрагмента", "ошибка")
             self.assertEqual(files.read_text(path), "Дата: 2026-12-05\r\n")
+
+    def test_edit_preserves_windows_utf8_bom_and_crlf(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "example.txt"
+            path.write_bytes(BOM_UTF8 + "До правки\r\n".encode())
+            WorkspaceFiles(root).edit_text(path, "До правки", "После правки")
+            self.assertEqual(path.read_bytes(), BOM_UTF8 + "После правки\r\n".encode())
 
     def test_link_cannot_leave_workspace(self):
         with TemporaryDirectory() as temporary:
@@ -172,6 +181,32 @@ class AgentTest(IsolatedAsyncioTestCase):
         self.assertLessEqual(estimate_input(summary_messages), context.input_budget)
 
 
+    async def test_compaction_shortens_large_tool_output_without_losing_latest_exchange(self):
+        gateway = AsyncMock()
+        gateway.complete.return_value = ModelReply(Message("assistant", "Краткая сводка"))
+        context = ContextManager(gateway, context_budget=2_400, reply_tokens=300)
+        execute = Message("assistant", tool_calls=(
+            ToolCall("command", "shell", {"command": "pwd", "shell": "bash"}),
+            ToolCall("file", "read_file", {"path": "example.txt"}),
+        ))
+        turn = [
+            Message("user", "Прочитай файл и проверь путь"),
+            execute,
+            Message("tool", "/workspace\n" + ("Результат " * 1_000), tool_call_id="command"),
+            Message("tool", "Правило проекта\n" + ("Фрагмент " * 2_000), tool_call_id="file"),
+        ]
+        prepared = await context.prepare("test", [
+            Message("user", "Старый вопрос " * 300),
+            Message("assistant", "Старый ответ"),
+            *turn,
+        ])
+        self.assertEqual(prepared[-3], execute)
+        self.assertEqual([msg.tool_call_id for msg in prepared[-2:]], ["command", "file"])
+        self.assertTrue(prepared[-2].content.startswith("/workspace"))
+        self.assertTrue(prepared[-1].content.startswith("Правило проекта"))
+        self.assertLessEqual(estimate_input(prepared), context.input_budget)
+
+
 class ShellTest(IsolatedAsyncioTestCase):
     async def test_shell_delegates_to_sandbox(self):
         sandbox = AsyncMock()
@@ -184,28 +219,68 @@ class ShellTest(IsolatedAsyncioTestCase):
         with TemporaryDirectory(prefix="mini-agent, ") as temporary:
             root = Path(temporary).resolve()
             sandbox = DockerSandbox(root, windows_image="example:windows", max_output=5)
-            linux = sandbox._run_args("test-linux", "pwd", "bash")
+            linux = sandbox._create_args("test-linux", "pwd", "bash")
             self.assertIn("--network=none", linux)
             self.assertEqual(linux[-2:], ["-c", "pwd"])
             mount = next(csv.reader([linux[linux.index("--mount") + 1]]))
             self.assertIn(f"source={root}", mount)
             self.assertIn("readonly", mount)
-            windows = sandbox._run_args("test-windows", "Get-Location", "pwsh")
+            windows = sandbox._create_args("test-windows", "Get-Location", "pwsh")
             self.assertIn("--isolation=hyperv", windows)
             script = base64.b64decode(windows[-1]).decode("utf-16-le")
             self.assertIn("PSVersion.Major -lt 7", script)
             self.assertTrue(script.endswith("Get-Location"))
 
-            process = AsyncMock()
-            process.stdout = asyncio.StreamReader()
-            process.stdout.feed_data(b"123456789")
-            process.stdout.feed_eof()
-            process.stderr = asyncio.StreamReader()
-            process.stderr.feed_eof()
-            process.wait.return_value = 0
-            with patch("asyncio.create_subprocess_exec", return_value=process) as start:
+            def finished_process(output):
+                process = AsyncMock()
+                process.stdout = asyncio.StreamReader()
+                process.stdout.feed_data(output)
+                process.stdout.feed_eof()
+                process.stderr = asyncio.StreamReader()
+                process.stderr.feed_eof()
+                process.wait.return_value = 0
+                return process
+
+            with (
+                patch("asyncio.create_subprocess_exec", side_effect=[
+                    finished_process(b"container-id\n"), finished_process(b"123456789")
+                ]) as start,
+                patch.object(sandbox, "_remove", new_callable=AsyncMock) as remove,
+            ):
                 result = await sandbox.run("pwd", "bash")
-            self.assertEqual(start.await_args.args[0], "docker")
+            create, attach = [call.args for call in start.await_args_list]
+            self.assertEqual(create[:2], ("docker", "create"))
+            container = create[create.index("--name") + 1]
+            self.assertEqual(attach, ("docker", "start", "--attach", container))
+            remove.assert_awaited_once_with(container)
             self.assertEqual(result.exit_code, 0)
             self.assertTrue(result.stdout.startswith("12345\n"))
             self.assertNotIn("6789", result.stdout)
+
+    async def test_timeout_removes_created_container(self):
+        with TemporaryDirectory() as temporary:
+            sandbox = DockerSandbox(Path(temporary), timeout=0.01)
+            processes = [AsyncMock(), AsyncMock()]
+            for process in processes:
+                process.stdout = asyncio.StreamReader()
+                process.stdout.feed_eof()
+                process.stderr = asyncio.StreamReader()
+                process.stderr.feed_eof()
+                process.returncode = None
+            processes[0].wait.return_value = 0
+            killed = asyncio.Event()
+            processes[1].kill = killed.set
+
+            async def wait_for_kill():
+                await killed.wait()
+                return 137
+
+            processes[1].wait.side_effect = wait_for_kill
+            with (
+                patch("asyncio.create_subprocess_exec", side_effect=processes),
+                patch.object(sandbox, "_remove", new_callable=AsyncMock) as remove,
+            ):
+                result = await sandbox.run("sleep 20")
+            self.assertEqual(result.exit_code, 124)
+            self.assertTrue(killed.is_set())
+            remove.assert_awaited_once()

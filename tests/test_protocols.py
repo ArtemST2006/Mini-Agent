@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from mini_agent.cli.entry import main
+from mini_agent.config.schema import load_settings
 from mini_agent.contracts import Message
 from mini_agent.gateway.client import GatewayError, ProxyGateway
 
@@ -58,6 +59,54 @@ class GatewayTest(IsolatedAsyncioTestCase):
         self.assertEqual(embed_request.full_url, "http://proxy.test/v1/embeddings")
         self.assertEqual(chat_request.get_header("Authorization"), "Bearer gateway-key")
         self.assertNotIn("tools", json.loads(chat_request.data))
+
+
+    async def test_budget_error_is_explained_without_echoing_provider_details(self):
+        opener = Mock()
+        details = io.BytesIO(json.dumps({
+            "error": {"message": "Budget has been exceeded for secret-key", "type": "auth_error"}
+        }).encode())
+        opener.open.side_effect = HTTPError(
+            "http://proxy.test/v1/chat/completions", 422, "budget", {}, details
+        )
+        gateway = ProxyGateway("http://proxy.test/v1", "assistant")
+        with (
+            patch("mini_agent.http.build_opener", return_value=opener),
+            self.assertRaisesRegex(GatewayError, "исчерпан бюджет виртуального ключа") as caught,
+        ):
+            await gateway.complete([Message("user", "Проверь")], [])
+        self.assertNotIn("secret-key", str(caught.exception))
+
+
+class SettingsTest(TestCase):
+    def test_dotenv_supplies_settings_without_exporting_secrets(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = root / "test.toml"
+            env = root / "agent.env"
+            config.write_text(
+                '[gateway]\nembedding_model = "assistant-embedding"\n'
+                '[integrations]\nexternal_calendar_url = "https://example.test/timetable.ics"\n',
+                encoding="utf-8",
+            )
+            env.write_text(
+                "MINI_AGENT_GATEWAY_URL=http://gateway.test/v1\n"
+                "MINI_AGENT_GATEWAY_KEY=key-from-file\n"
+                "MINI_AGENT_EMBEDDING_MODEL=\nMINI_AGENT_EXTERNAL_CALENDAR_URL=\n"
+                "PROVIDER_API_KEY=provider-only-secret\n",
+                encoding="utf-8-sig",
+            )
+            terminal = {"MINI_AGENT_GATEWAY_KEY": "key-from-terminal"}
+            with patch.dict(os.environ, terminal, clear=True):
+                settings = load_settings(config, env_file=env)
+                self.assertEqual(settings.gateway.base_url, "http://gateway.test/v1")
+                self.assertEqual(settings.gateway.key, "key-from-terminal")
+                self.assertEqual(settings.gateway.embedding_model, "assistant-embedding")
+                self.assertEqual(
+                    settings.integrations.external_calendar_url, "https://example.test/timetable.ics"
+                )
+                self.assertNotIn("PROVIDER_API_KEY", os.environ)
+                self.assertNotIn("key-from-terminal", repr(settings))
 
 
 class CliProtocolTest(TestCase):

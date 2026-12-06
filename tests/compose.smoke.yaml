@@ -5,6 +5,8 @@ services:
         condition: service_started
   provider:
     image: python:3.12-alpine
+    ports:
+      - "127.0.0.1:8090:8090"
     command: ["python", "/test/smoke_gateway.py", "provider", "--bind", "0.0.0.0"]
     volumes:
       - ./tests/smoke_gateway.py:/test/smoke_gateway.py:ro

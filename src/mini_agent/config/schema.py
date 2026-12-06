@@ -37,6 +37,7 @@ class MCPSettings:
 @dataclass(frozen=True)
 class Settings:
     workspace: Path = Path("workspace")
+    database: str = "data/mini-agent.sqlite3"
     max_steps: int = 12
     context_budget: int = 24_000
     reply_tokens: int = 2048
@@ -115,6 +116,7 @@ def load_settings(config: Path | None = None, workspace: Path | None = None) -> 
     sandbox = _table(data, "sandbox")
     return Settings(
         workspace=workspace or Path(_text(data, "workspace", "workspace")),
+        database=_text(data, "database", "data/mini-agent.sqlite3"),
         max_steps=_positive(data, "max_steps", 12),
         context_budget=_positive(data, "context_budget", 24_000),
         reply_tokens=_positive(data, "reply_tokens", 2048),

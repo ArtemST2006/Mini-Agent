@@ -4,7 +4,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from opentelemetry.trace import StatusCode
+
 from mini_agent.contracts import Tool, ToolCall, ToolSpec
+from mini_agent.observability.tracing import span
 
 
 class ToolRegistry:
@@ -23,13 +26,16 @@ class ToolRegistry:
         return [tool.spec for tool in self._tools.values()]
 
     async def execute(self, call: ToolCall) -> str:
-        try:
-            tool = self._tools.get(call.name)
-            if tool is None:
-                raise ValueError(f"Инструмент недоступен: {call.name}")
-            return await tool.execute(call.arguments)
-        except (ValueError, OSError, RuntimeError) as error:
-            return json.dumps({"error": str(error)}, ensure_ascii=False)
+        with span("tool.execute", {"tool.name": call.name, "tool.call_id": call.id}) as current:
+            try:
+                tool = self._tools.get(call.name)
+                if tool is None:
+                    raise ValueError(f"Инструмент недоступен: {call.name}")
+                return await tool.execute(call.arguments)
+            except (ValueError, OSError, RuntimeError) as error:
+                current.set_attribute("error.type", type(error).__name__)
+                current.set_status(StatusCode.ERROR)
+                return json.dumps({"error": str(error)}, ensure_ascii=False)
 
 
 @dataclass(frozen=True)

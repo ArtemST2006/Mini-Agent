@@ -3,7 +3,10 @@
 import json
 from dataclasses import asdict
 
+from opentelemetry.trace import StatusCode
+
 from mini_agent.contracts import Sandbox, ToolSpec
+from mini_agent.observability.tracing import span
 
 
 class ShellTool:
@@ -33,5 +36,9 @@ class ShellTool:
             raise ValueError("Команда должна быть непустой строкой без нулевых символов")
         if shell != "bash" and shell != "pwsh":
             raise ValueError("Поддерживаются оболочки bash и pwsh")
-        result = await self.sandbox.run(command, shell)
+        with span("sandbox.run", {"shell.name": shell}) as current:
+            result = await self.sandbox.run(command, shell)
+            current.set_attribute("process.exit.code", result.exit_code)
+            if result.exit_code != 0:
+                current.set_status(StatusCode.ERROR)
         return json.dumps(asdict(result), ensure_ascii=False)

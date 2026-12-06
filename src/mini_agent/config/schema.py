@@ -2,9 +2,12 @@
 
 import math
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from mini_agent.http import validate_http_url
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,18 @@ class MCPSettings:
 
 
 @dataclass(frozen=True)
+class TelegramSettings:
+    token: str = field(default="", repr=False)
+    owner_id: int | None = None
+    session_id: str = "local"
+
+
+@dataclass(frozen=True)
+class ObservabilitySettings:
+    otlp_endpoint: str = ""
+
+
+@dataclass(frozen=True)
 class Settings:
     workspace: Path = Path("workspace")
     database: str = "data/mini-agent.sqlite3"
@@ -44,6 +59,8 @@ class Settings:
     gateway: GatewaySettings = field(default_factory=GatewaySettings)
     sandbox: SandboxSettings = field(default_factory=SandboxSettings)
     mcp: tuple[MCPSettings, ...] = ()
+    telegram: TelegramSettings = field(default_factory=TelegramSettings)
+    observability: ObservabilitySettings = field(default_factory=ObservabilitySettings)
 
 
 def _text(table: dict, key: str, default: str = "") -> str:
@@ -92,11 +109,32 @@ def _mcp_servers(data: dict) -> tuple[MCPSettings, ...]:
             not isinstance(tools, list) or not all(isinstance(tool, str) and tool for tool in tools)
         ):
             raise ValueError(f"Настройка tools для MCP-сервера {name} должна быть списком имён")
-        settings.append(MCPSettings(
-            name, url, token, None if tools is None else tuple(tools),
-            _positive(server, "timeout", 30.0),
-        ))
+        settings.append(
+            MCPSettings(
+                name,
+                url,
+                token,
+                None if tools is None else tuple(tools),
+                _positive(server, "timeout", 30.0),
+            )
+        )
     return tuple(settings)
+
+
+def _telegram_settings(data: dict) -> TelegramSettings:
+    telegram = _table(_table(data, "channels"), "telegram")
+    token_env = _text(telegram, "token_env", "MINI_AGENT_TELEGRAM_TOKEN")
+    owner_env = _text(telegram, "owner_id_env", "MINI_AGENT_TELEGRAM_OWNER_ID")
+    owner = os.environ.get(owner_env, "").strip()
+    token = os.environ.get(token_env, "").strip()
+    session = _text(telegram, "session_id", "local")
+    if not session:
+        raise ValueError("Укажите channels.telegram.session_id")
+    if owner and (not owner.isascii() or not owner.isdecimal() or int(owner) < 1):
+        raise ValueError(f"{owner_env} должен быть положительным Telegram ID владельца")
+    if token and not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        raise ValueError(f"{token_env} должен содержать токен бота Telegram")
+    return TelegramSettings(token, int(owner) if owner else None, session)
 
 
 def load_settings(config: Path | None = None, workspace: Path | None = None) -> Settings:
@@ -114,9 +152,18 @@ def load_settings(config: Path | None = None, workspace: Path | None = None) -> 
         raise ValueError("Укажите имя модели, настроенное в LLM-шлюзе")
     key_env = _text(gateway, "key_env", "MINI_AGENT_GATEWAY_KEY")
     sandbox = _table(data, "sandbox")
+    database = _text(data, "database", "data/mini-agent.sqlite3")
+    if not database:
+        raise ValueError("Укажите путь к SQLite в database")
+    otlp = os.environ.get(
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        _text(_table(data, "observability"), "otlp_endpoint"),
+    ).strip()
+    if otlp:
+        validate_http_url(otlp)
     return Settings(
         workspace=workspace or Path(_text(data, "workspace", "workspace")),
-        database=_text(data, "database", "data/mini-agent.sqlite3"),
+        database=database,
         max_steps=_positive(data, "max_steps", 12),
         context_budget=_positive(data, "context_budget", 24_000),
         reply_tokens=_positive(data, "reply_tokens", 2048),
@@ -139,4 +186,6 @@ def load_settings(config: Path | None = None, workspace: Path | None = None) -> 
             max_output=_positive(sandbox, "max_output", 16_000),
         ),
         mcp=_mcp_servers(data),
+        telegram=_telegram_settings(data),
+        observability=ObservabilitySettings(otlp),
     )

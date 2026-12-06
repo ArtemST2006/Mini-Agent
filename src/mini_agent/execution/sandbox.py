@@ -96,6 +96,9 @@ class DockerSandbox:
                 "--tmpfs=/tmp:rw,nosuid,nodev,size=64m", "--env", "HOME=/tmp",
                 "--user", f"{uid}:{gid}",
             ])
+        # Docker может автоматически передавать прокси из конфигурации клиента.
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+            args.extend(["--env", f"{key}=", "--env", f"{key.lower()}="])
         if shell == "pwsh":
             args.extend(["--env", "POWERSHELL_TELEMETRY_OPTOUT=1"])
         return args + [

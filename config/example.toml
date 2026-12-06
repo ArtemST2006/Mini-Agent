@@ -1,6 +1,6 @@
 # Настройки локального запуска. Относительные пути считаются от текущего каталога.
 workspace = "workspace"
-database = "data/mini-agent.sqlite3" # Общая БД очереди и памяти после подключения harness.
+database = "data/mini-agent.sqlite3"
 max_steps = 12
 context_budget = 24000
 reply_tokens = 2048
@@ -16,7 +16,7 @@ timeout = 90
 [sandbox]
 linux_image = "ubuntu:24.04"
 windows_image = "" # Нативный Windows-образ с PowerShell 7+, подходящий хосту.
-linux_powershell_image = "" # Образ с PowerShell 7+ для режима Linux-контейнеров.
+linux_powershell_image = "mcr.microsoft.com/powershell:7.4-ubuntu-22.04"
 timeout = 30
 max_output = 16000
 
@@ -26,7 +26,7 @@ owner_id_env = "MINI_AGENT_TELEGRAM_OWNER_ID"
 session_id = "local" # Совпадает с сессией CLI по умолчанию.
 
 [observability]
-otlp_endpoint = ""
+otlp_endpoint = "http://127.0.0.1:4318/v1/traces"
 
 # Пример подключения MCP по Streamable HTTP.
 # [[mcp]]

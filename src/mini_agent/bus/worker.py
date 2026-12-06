@@ -22,6 +22,7 @@ class TaskWorker:
         self.agent = agent
         self.memory = memory
         self.lock = FileLock(Path(f"{queue.database}.worker.lock"), timeout=0)
+        self._running = asyncio.Lock()
         self.tracer = TaskTracer()
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -34,7 +35,13 @@ class TaskWorker:
                 pass
 
     async def run_once(self) -> bool:
-        # CLI и Telegram могут запускаться одновременно, но базой управляет один worker.
+        if self._running.locked():
+            return False
+        async with self._running:
+            return await self._claim_and_execute()
+
+    async def _claim_and_execute(self) -> bool:
+        # Блокировка файла координирует worker в разных процессах.
         try:
             self.lock.acquire()
         except Timeout:

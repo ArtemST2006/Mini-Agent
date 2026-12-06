@@ -4,9 +4,13 @@ import math
 import os
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dotenv import dotenv_values
+
+from mini_agent.execution.sandbox import DEFAULT_POWERSHELL_IMAGE
 from mini_agent.http import validate_http_url
 
 
@@ -23,7 +27,7 @@ class GatewaySettings:
 class SandboxSettings:
     linux_image: str = "ubuntu:24.04"
     windows_image: str = ""
-    linux_powershell_image: str = ""
+    linux_powershell_image: str = DEFAULT_POWERSHELL_IMAGE
     timeout: float = 30
     max_output: int = 16_000
 
@@ -106,7 +110,7 @@ def _table(data: dict, key: str) -> dict:
     return table
 
 
-def _mcp_servers(data: dict) -> tuple[MCPSettings, ...]:
+def _mcp_servers(data: dict, env: Mapping[str, str]) -> tuple[MCPSettings, ...]:
     servers = data.get("mcp", [])
     if not isinstance(servers, list):
         raise ValueError("Укажите серверы MCP в секциях [[mcp]]")
@@ -120,7 +124,7 @@ def _mcp_servers(data: dict) -> tuple[MCPSettings, ...]:
             raise ValueError("Для каждого MCP-сервера нужны уникальное name и URL")
         names.add(name)
         token_env = _text(server, "token_env")
-        token = os.environ.get(token_env, "")
+        token = env.get(token_env, "")
         if token_env and not token:
             raise ValueError(f"Переменная {token_env} для MCP-сервера {name} не задана")
         tools = server.get("tools")
@@ -140,12 +144,12 @@ def _mcp_servers(data: dict) -> tuple[MCPSettings, ...]:
     return tuple(settings)
 
 
-def _telegram_settings(data: dict) -> TelegramSettings:
+def _telegram_settings(data: dict, env: Mapping[str, str]) -> TelegramSettings:
     telegram = _table(_table(data, "channels"), "telegram")
     token_env = _text(telegram, "token_env", "MINI_AGENT_TELEGRAM_TOKEN")
     owner_env = _text(telegram, "owner_id_env", "MINI_AGENT_TELEGRAM_OWNER_ID")
-    owner = os.environ.get(owner_env, "").strip()
-    token = os.environ.get(token_env, "").strip()
+    owner = env.get(owner_env, "").strip()
+    token = env.get(token_env, "").strip()
     session = _text(telegram, "session_id", "local")
     if not session:
         raise ValueError("Укажите channels.telegram.session_id")
@@ -156,29 +160,41 @@ def _telegram_settings(data: dict) -> TelegramSettings:
     return TelegramSettings(token, int(owner) if owner else None, session)
 
 
-def _integration_settings(data: dict) -> IntegrationSettings:
+def _integration_settings(data: dict, env: Mapping[str, str]) -> IntegrationSettings:
     integrations = _table(data, "integrations")
     calendar = _table(integrations, "calendar")
     return IntegrationSettings(
-        timezone=os.environ.get(
-            "MINI_AGENT_TIMEZONE", _text(integrations, "timezone", "UTC")
-        ).strip(),
-        brave_key=os.environ.get("MINI_AGENT_BRAVE_SEARCH_KEY", "").strip(),
+        timezone=env.get("MINI_AGENT_TIMEZONE", _text(integrations, "timezone", "UTC")).strip(),
+        brave_key=env.get("MINI_AGENT_BRAVE_SEARCH_KEY", "").strip(),
         calendar=CalendarSettings(
             calendar_id=_text(calendar, "id", "primary"),
-            access_token=os.environ.get("MINI_AGENT_GOOGLE_ACCESS_TOKEN", "").strip(),
-            client_id=os.environ.get("MINI_AGENT_GOOGLE_CLIENT_ID", "").strip(),
-            client_secret=os.environ.get("MINI_AGENT_GOOGLE_CLIENT_SECRET", "").strip(),
-            refresh_token=os.environ.get("MINI_AGENT_GOOGLE_REFRESH_TOKEN", "").strip(),
+            access_token=env.get("MINI_AGENT_GOOGLE_ACCESS_TOKEN", "").strip(),
+            client_id=env.get("MINI_AGENT_GOOGLE_CLIENT_ID", "").strip(),
+            client_secret=env.get("MINI_AGENT_GOOGLE_CLIENT_SECRET", "").strip(),
+            refresh_token=env.get("MINI_AGENT_GOOGLE_REFRESH_TOKEN", "").strip(),
         ),
-        external_calendar_url=os.environ.get(
+        external_calendar_url=env.get(
             "MINI_AGENT_EXTERNAL_CALENDAR_URL", _text(integrations, "external_calendar_url")
         ).strip(),
-        github_token=os.environ.get("MINI_AGENT_GITHUB_TOKEN", "").strip(),
+        github_token=env.get("MINI_AGENT_GITHUB_TOKEN", "").strip(),
     )
 
 
-def load_settings(config: Path | None = None, workspace: Path | None = None) -> Settings:
+def load_settings(
+    config: Path | None = None,
+    workspace: Path | None = None,
+    *,
+    env_file: Path | None = None,
+) -> Settings:
+    source = env_file if env_file is not None else Path(".env")
+    if env_file is not None and not source.is_file():
+        raise FileNotFoundError(f"Файл окружения не найден: {source}")
+    file_values = (
+        dotenv_values(source, encoding="utf-8-sig", interpolate=False) if source.is_file() else {}
+    )
+    env = {key: value for key, value in file_values.items() if value}
+    env.update(os.environ)
+
     default_path = Path("config/local.toml")
     if config is None and default_path.is_file():
         config = default_path
@@ -188,7 +204,7 @@ def load_settings(config: Path | None = None, workspace: Path | None = None) -> 
             data = tomllib.load(stream)
 
     gateway = _table(data, "gateway")
-    model = os.environ.get("MINI_AGENT_MODEL", _text(gateway, "model", "assistant")).strip()
+    model = env.get("MINI_AGENT_MODEL", _text(gateway, "model", "assistant")).strip()
     if not model:
         raise ValueError("Укажите имя модели, настроенное в LLM-шлюзе")
     key_env = _text(gateway, "key_env", "MINI_AGENT_GATEWAY_KEY")
@@ -196,7 +212,7 @@ def load_settings(config: Path | None = None, workspace: Path | None = None) -> 
     database = _text(data, "database", "data/mini-agent.sqlite3")
     if not database:
         raise ValueError("Укажите путь к SQLite в database")
-    otlp = os.environ.get(
+    otlp = env.get(
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
         _text(_table(data, "observability"), "otlp_endpoint"),
     ).strip()
@@ -209,25 +225,27 @@ def load_settings(config: Path | None = None, workspace: Path | None = None) -> 
         context_budget=_positive(data, "context_budget", 24_000),
         reply_tokens=_positive(data, "reply_tokens", 2048),
         gateway=GatewaySettings(
-            base_url=os.environ.get(
+            base_url=env.get(
                 "MINI_AGENT_GATEWAY_URL", _text(gateway, "base_url", "http://127.0.0.1:4000/v1")
             ).strip(),
             model=model,
-            embedding_model=os.environ.get(
+            embedding_model=env.get(
                 "MINI_AGENT_EMBEDDING_MODEL", _text(gateway, "embedding_model")
             ).strip(),
-            key=os.environ.get(key_env, ""),
+            key=env.get(key_env, ""),
             timeout=_positive(gateway, "timeout", 90.0),
         ),
         sandbox=SandboxSettings(
             linux_image=_text(sandbox, "linux_image", "ubuntu:24.04"),
             windows_image=_text(sandbox, "windows_image"),
-            linux_powershell_image=_text(sandbox, "linux_powershell_image"),
+            linux_powershell_image=_text(
+                sandbox, "linux_powershell_image", DEFAULT_POWERSHELL_IMAGE
+            ),
             timeout=_positive(sandbox, "timeout", 30.0),
             max_output=_positive(sandbox, "max_output", 16_000),
         ),
-        mcp=_mcp_servers(data),
-        telegram=_telegram_settings(data),
+        mcp=_mcp_servers(data, env),
+        telegram=_telegram_settings(data, env),
         observability=ObservabilitySettings(otlp),
-        integrations=_integration_settings(data),
+        integrations=_integration_settings(data, env),
     )

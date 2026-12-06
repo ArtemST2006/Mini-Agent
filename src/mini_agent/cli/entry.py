@@ -54,7 +54,7 @@ async def _telegram(app: Harness, settings: Settings) -> None:
 
 
 async def _run(args: argparse.Namespace) -> int:
-    settings = load_settings(args.config, args.workspace)
+    settings = load_settings(args.config, args.workspace, env_file=args.env_file)
     if args.command == "remind":
         item = build_reminders(settings).schedule(args.message, args.at, args.repeat)
         print(f"Напоминание {item['id']} назначено на {item['at']}.")
@@ -106,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--version", action="version", version=f"{PROJECT_NAME} {__version__}")
     parser.add_argument("--config", type=Path, help="Путь к файлу TOML")
+    parser.add_argument("--env-file", type=Path, help="Путь к файлу окружения, по умолчанию .env")
     parser.add_argument("--workspace", type=Path, help="Рабочая папка ассистента")
     parser.add_argument("--session", default="local", help="Идентификатор сессии CLI")
     commands = parser.add_subparsers(dest="command")

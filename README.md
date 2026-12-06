@@ -39,11 +39,11 @@ docker compose logs -f gateway
 перезапустите `docker compose restart gateway`. Без цены платный вызов нельзя
 корректно учитывать в денежном бюджете. [Бюджеты LiteLLM](https://docs.litellm.ai/docs/proxy/key_budgets)
 
-Передайте приложению только виртуальный ключ. В Bash это
-`export MINI_AGENT_GATEWAY_KEY='ваш-виртуальный-ключ'`, в PowerShell
-`$env:MINI_AGENT_GATEWAY_KEY = 'ваш-виртуальный-ключ'`.
-`docker compose` загружает `.env` для своих сервисов, CLI читает окружение
-текущего терминала.
+Впишите виртуальный ключ в `MINI_AGENT_GATEWAY_KEY` в корневом `.env`.
+`docker compose` берёт из него параметры шлюза и базы. Команда `mini-agent` также
+читает `.env` из текущей папки. Для другого файла укажите `--env-file`.
+Значения из окружения терминала имеют приоритет над файлом, пустые поля
+шаблона пропускаются.
 
 ```bash
 mini-agent --config config/example.toml doctor
@@ -62,8 +62,8 @@ mini-agent --config config/example.toml usage
 ### Telegram и память
 
 Создайте бота через BotFather. В терминале с тем же конфигом и ключом шлюза
-задайте `MINI_AGENT_TELEGRAM_TOKEN` и числовой `MINI_AGENT_TELEGRAM_OWNER_ID`,
-затем выполните:
+задайте `MINI_AGENT_TELEGRAM_TOKEN` и числовой `MINI_AGENT_TELEGRAM_OWNER_ID`
+в `.env` или окружении терминала, затем выполните:
 
 ```bash
 mini-agent --config config/example.toml telegram
